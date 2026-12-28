@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive,nosnippet,noimageindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#07090D">
+<title>&#8203;</title>
+<link rel="icon" href="data:,">
+<style>html,body{margin:0;height:100%;background:#07090D;overflow:hidden}#stage,#ui{position:fixed;inset:0}#stage{width:100%;height:100%;display:block}#gate{position:fixed;inset:0;display:grid;place-content:center;padding:2rem;text-align:center;color:#B9B2A3;font:400 1.1rem/1.5 system-ui,sans-serif}</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="ui"></div>
+<p id="gate" role="status"></p>
+<script>
+(async () => {
+  const gate = document.getElementById('gate'), say = (t) => { gate.textContent = t; };
+  const key = location.hash.slice(1);
+  if (!key) return say('This page is private.');
+  addEventListener('hashchange', () => location.reload());
+  let bytes;
+  try {
+    const answer = await fetch('data.bin', { cache: 'no-cache' });
+    if (!answer.ok) throw new Error('missing');
+    const locked = new Uint8Array(await answer.arrayBuffer());
+    const raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const lock = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+    const packed = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: locked.subarray(0, 12) }, lock, locked.subarray(12));
+    bytes = new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  } catch (e) {
+    return say(e instanceof TypeError ? 'The page could not load. Check the connection and try again.' : 'This page is private.');
+  }
+  const long = new DataView(bytes.buffer).getUint32(0, true), index = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + long)));
+  const TYPES = { js: 'text/javascript', css: 'text/css', mp3: 'audio/mpeg', woff2: 'font/woff2', txt: 'text/plain' };
+  const files = new Map(index.files.map(([name, at, size]) => [name, new Blob([bytes.subarray(4 + long + at, 4 + long + at + size)], { type: TYPES[name.split('.').pop()] || 'application/octet-stream' })]));
+  const home = new URL('.', location.href).href;
+  const find = (url) => { const u = new URL(url, document.baseURI).href.split(/[?#]/)[0]; return u.startsWith(home) ? files.get(u.slice(home.length)) || files.get('assets/' + u.slice(home.length)) : undefined; };
+  // Files are asked for as usual, and come from memory.
+  const ask = window.fetch;
+  window.fetch = (what, ...rest) => { const file = find(what && what.url || what); return file ? Promise.resolve(new Response(file, { headers: { 'content-type': file.type } })) : ask.call(window, what, ...rest); };
+  const Helper = window.Worker;
+  window.Worker = class extends Helper { constructor(url, options) { const file = find(url); super(file ? URL.createObjectURL(file) : url, options); } };
+  const fonts = (await files.get(index.css).text()).replace(/url\(["']?([^"')]+)["']?\)/g, (all, u) => { const file = files.get('assets/' + u.split('/').pop()); return file ? `url(${URL.createObjectURL(file)})` : all; });
+  const style = document.createElement('style'); style.textContent = fonts; document.head.append(style);
+  document.title = index.title;
+  gate.remove();
+  await import(URL.createObjectURL(files.get(index.js)));
+})();
+</script>
+</body>
+</html>
