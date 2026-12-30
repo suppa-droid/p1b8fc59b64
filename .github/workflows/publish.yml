@@ -1,0 +1,18 @@
+name: publish
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read, pages: write, id-token: write }
+jobs:
+  publish:
+    # Whichever machine is free first publishes. The others publish the same files again, which changes nothing.
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm] } }
+    runs-on: ${{ matrix.os }}
+    environment: { name: github-pages }
+    steps:
+      - uses: actions/checkout@v4
+      - run: mkdir _site && cp index.html data.bin .nojekyll _site/
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: _site, name: "page-${{ matrix.os }}" }
+      - uses: actions/deploy-pages@v4
+        with: { artifact_name: "page-${{ matrix.os }}" }
